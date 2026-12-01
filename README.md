@@ -48,7 +48,7 @@ Safari kan geen Bluetooth gebruiken vanuit een website. Gebruik daarom de gratis
 
 Per machine kun je bovenaan de code de grenzen aanpassen, zoals `SP_MAX` (hoogste setpunt). Het setpunt zelf stel je in de app in en wordt in de ESP32 bewaard.
 
-## Pinbezetting (firmware v1.5, print v5.6)
+## Pinbezetting (firmware v1.6, print v5.6)
 
 | Functie | GPIO | Op de print |
 |---|---|---|
