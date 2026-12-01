@@ -2,14 +2,15 @@
   Rookmachine-besturing (JB Systems FX 1700 ombouw) - ESP32 + BLE
   ----------------------------------------------------------------
   Vervangt de FM-3C print:
-    - temperatuurregeling verwarmingsblok (thermokoppel + MAX6675 -> SSR)
+    - temperatuurregeling verwarmingsblok (thermokoppel + MAX31855 -> SSR)
     - pompbesturing via relais, alleen als blok op temperatuur is
     - vlotter/tankniveau, ready-led, heating-led
     - bediening via Bluetooth Low Energy (Nordic UART Service)
 
-  Bibliotheek: "MAX6675 library" van Adafruit (Library Manager).
+  Temperatuurbordje: MAX31855 (of MAX6675, zie TC_IS_MAX31855). Geen extra bibliotheek nodig.
   Voeler: K-type thermokoppel (getest: min-draad magnetisch). Plus = rood-gemarkeerde
-  draad -> MAX6675 "+", min (magnetisch) -> MAX6675 "-".
+  draad -> bordje "+", min (magnetisch) -> bordje "-" (bij "Red -" op het bordje: de BOVENSTE klem).
+  MAX31855: min NIET met GND verbinden (de chip meldt dan kortsluiting).
   Gemeten: opwarmen ~30 C/min, doorschieten na uitschakelen ~7-8 C.
   Board: ESP32 Dev Module (Arduino-ESP32 core 2.x of 3.x).
 
@@ -32,7 +33,6 @@
 #include <BLEServer.h>
 #include <BLEUtils.h>
 #include <BLE2902.h>
-#include <max6675.h>
 #include <Preferences.h>   // setpunt bewaren in flashgeheugen (blijft na stroom eraf)
 
 Preferences prefs;
@@ -84,7 +84,46 @@ const uint32_t HEAT_CHECK_MS    = 180000; // 3 minuten
 const float    HEAT_CHECK_RISE  = 8.0;    // minimaal zoveel graden stijging
 // ============================================================
 
-MAX6675 tc(PIN_TC_SCK, PIN_TC_CS, PIN_TC_SO);
+// ---------------- thermokoppel-chip ----------------
+// Het blauwe bordje "MAX6675 / MAX31855" kan beide chips dragen. Kijk op het chipje:
+// "31855K" -> true, "MAX6675" -> false. De aansluiting op de print is gelijk.
+const bool TC_IS_MAX31855 = true;
+String tcFaultText = "thermokoppel los";
+
+// Leest de temperatuur in graden C; NAN bij een fout (tcFaultText zegt welke).
+float readThermocouple() {
+  const int bits = TC_IS_MAX31855 ? 32 : 16;
+  uint32_t v = 0;
+  digitalWrite(PIN_TC_SCK, LOW);
+  digitalWrite(PIN_TC_CS, LOW);
+  delayMicroseconds(10);
+  for (int i = 0; i < bits; i++) {
+    digitalWrite(PIN_TC_SCK, LOW);
+    delayMicroseconds(10);
+    v = (v << 1) | (digitalRead(PIN_TC_SO) ? 1 : 0);
+    digitalWrite(PIN_TC_SCK, HIGH);
+    delayMicroseconds(10);
+  }
+  digitalWrite(PIN_TC_SCK, LOW);
+  digitalWrite(PIN_TC_CS, HIGH);
+
+  if (TC_IS_MAX31855) {
+    // alles enen = geen bordje / datalijn los (pull-up op SO)
+    if (v == 0xFFFFFFFF) { tcFaultText = "temperatuurbordje niet gevonden"; return NAN; }
+    if (v & 0x00010000) {                       // D16: fout
+      if (v & 0x1)      tcFaultText = "thermokoppel los";
+      else if (v & 0x2) tcFaultText = "thermokoppel kortsluiting naar GND";
+      else if (v & 0x4) tcFaultText = "thermokoppel kortsluiting naar VCC";
+      else              tcFaultText = "thermokoppel fout";
+      return NAN;
+    }
+    int32_t raw = (int32_t)v >> 18;             // D31..D18: 14 bits met teken, 0,25 C per stap
+    return raw * 0.25f;
+  } else {
+    if (v == 0xFFFF || (v & 0x4)) { tcFaultText = "thermokoppel los"; return NAN; }
+    return (v >> 3) * 0.25f;                     // D14..D3: 12 bits, 0,25 C per stap
+  }
+}
 
 // BLE Nordic UART Service
 #define NUS_SERVICE "6E400001-B5A3-F393-E0A9-E50E24DCCA9E"
@@ -259,11 +298,13 @@ void setup() {
   // dan leest de ESP32 allemaal enen. Dat geeft direct "thermokoppel los" in plaats van
   // een schijnbaar koude 0 graden (waarbij de verwarming onterecht aan zou gaan).
   pinMode(PIN_TC_SO, INPUT_PULLUP);
+  pinMode(PIN_TC_CS, OUTPUT);  digitalWrite(PIN_TC_CS, HIGH);
+  pinMode(PIN_TC_SCK, OUTPUT); digitalWrite(PIN_TC_SCK, LOW);
   allOff();                                  // eerst alles veilig uit
   prefs.begin("rook", false);                // eigen setpunt van deze machine ophalen
   setpoint = constrain(prefs.getFloat("sp", setpoint), SP_MIN, SP_MAX);
   Serial.printf("Setpunt uit geheugen: %.0f C (max %.0f C)\n", setpoint, SP_MAX);
-  delay(500);                                // MAX6675 opstarttijd
+  delay(500);                                // opstarttijd temperatuurchip
   setupBLE();
   // LoRa: zelfde commando's als via Bluetooth (F, X, S, SP:..., enz.), 1 per regel.
   // Zonder module gebeurt er niets: dan komt er gewoon nooit iets binnen.
@@ -304,10 +345,10 @@ void loop() {
     // Een enkele ongeldige meting (storing op de datalijn) negeren:
     // pas na 3 ongeldige metingen achter elkaar (~1 s) is het thermokoppel echt los.
     static uint8_t badReads = 0;
-    float t = tc.readCelsius();
+    float t = readThermocouple();
     if (isnan(t)) {
-      if (++badReads >= 3) { tempC = NAN; setFault("thermokoppel los"); }
-      else Serial.printf("Ongeldige meting genegeerd (%u)\n", badReads);
+      if (++badReads >= 3) { tempC = NAN; setFault(tcFaultText); }
+      else Serial.printf("Ongeldige meting genegeerd (%u): %s\n", badReads, tcFaultText.c_str());
     } else {
       badReads = 0;
       tempC = t;

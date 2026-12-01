@@ -42,13 +42,13 @@ Safari kan geen Bluetooth gebruiken vanuit een website. Gebruik daarom de gratis
 **Zelf compileren (als je de code aanpast):**
 
 1. Installeer de Arduino IDE 2 en via de Boards Manager **esp32 by Espressif Systems**.
-2. Installeer via Library Manager **MAX6675 library** (Adafruit).
+2. Geen extra bibliotheek nodig: de firmware leest het temperatuurbordje (MAX31855 of MAX6675, instelbaar met `TC_IS_MAX31855`) zelf uit.
 3. Open `firmware/rookmachine_esp32.ino`, kies board **ESP32 Dev Module**, partition scheme **Huge APP (3MB No OTA)**, en upload.
 4. Controleer in de Seriële Monitor (115200 baud) de temperatuur en de Bluetooth-naam.
 
 Per machine kun je bovenaan de code de grenzen aanpassen, zoals `SP_MAX` (hoogste setpunt). Het setpunt zelf stel je in de app in en wordt in de ESP32 bewaard.
 
-## Pinbezetting (firmware v1.4, print v5.6)
+## Pinbezetting (firmware v1.5, print v5.6)
 
 | Functie | GPIO | Op de print |
 |---|---|---|
@@ -59,7 +59,7 @@ Per machine kun je bovenaan de code de grenzen aanpassen, zoals `SP_MAX` (hoogst
 | Gele led "opwarmen" | 33 | D3 |
 | Rode led "storing" | 32 | D1 |
 | Drukknop rook | 13 | J9 |
-| MAX6675 CLK / CS / SO | 5 / 18 / 19 | J2 |
+| MAX31855/MAX6675 CLK / CS / SO | 5 / 18 / 19 | J2 |
 | LoRa E220 M0 / M1 / RXD / TXD | 25 / 26 / 27 / 14 | J10 (optioneel) |
 
 ## Veiligheid
