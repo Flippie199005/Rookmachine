@@ -301,10 +301,18 @@ void loop() {
   static uint32_t lastRead = 0;
   if (now - lastRead >= 300) {
     lastRead = now;
+    // Een enkele ongeldige meting (storing op de datalijn) negeren:
+    // pas na 3 ongeldige metingen achter elkaar (~1 s) is het thermokoppel echt los.
+    static uint8_t badReads = 0;
     float t = tc.readCelsius();
-    tempC = t;
-    if (isnan(t))               setFault("thermokoppel los");
-    else if (t > TEMP_ABS_MAX)  setFault("te heet");
+    if (isnan(t)) {
+      if (++badReads >= 3) { tempC = NAN; setFault("thermokoppel los"); }
+      else Serial.printf("Ongeldige meting genegeerd (%u)\n", badReads);
+    } else {
+      badReads = 0;
+      tempC = t;
+      if (t > TEMP_ABS_MAX) setFault("te heet");
+    }
   }
 
   // Tankniveau (simpele ontdendering)
@@ -321,10 +329,12 @@ void loop() {
     else if (tempC <= setpoint - OVERSHOOT - HYST)   setHeater(true);
 
     // --- opwarm-watchdog ---
-    if (heaterOn && now - heatCheckStart > HEAT_CHECK_MS) {
+    // millis() i.p.v. 'now': setHeater() zet heatCheckStart iets later dan 'now',
+    // dan zou now - heatCheckStart negatief (= heel groot) worden en direct een fout geven.
+    if (heaterOn && millis() - heatCheckStart > HEAT_CHECK_MS) {
       if (tempC - heatCheckTemp < HEAT_CHECK_RISE && tempC < setpoint - OVERSHOOT - HYST - 10)
         setFault("temperatuur stijgt niet (voeler los of element defect?)");
-      heatCheckStart = now; heatCheckTemp = tempC;
+      heatCheckStart = millis(); heatCheckTemp = tempC;
     }
 
     // --- ready met hysterese ---
