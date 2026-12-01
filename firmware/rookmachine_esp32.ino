@@ -89,6 +89,7 @@ const float    HEAT_CHECK_RISE  = 8.0;    // minimaal zoveel graden stijging
 // "31855K" -> true, "MAX6675" -> false. De aansluiting op de print is gelijk.
 const bool TC_IS_MAX31855 = true;
 String tcFaultText = "thermokoppel los";
+float chipTempC = NAN;   // temperatuur van het chipje zelf (koude las), alleen MAX31855
 
 // Leest de temperatuur in graden C; NAN bij een fout (tcFaultText zegt welke).
 float readThermocouple() {
@@ -109,7 +110,10 @@ float readThermocouple() {
 
   if (TC_IS_MAX31855) {
     // alles enen = geen bordje / datalijn los (pull-up op SO)
-    if (v == 0xFFFFFFFF) { tcFaultText = "temperatuurbordje niet gevonden"; return NAN; }
+    if (v == 0xFFFFFFFF) { tcFaultText = "temperatuurbordje niet gevonden"; chipTempC = NAN; return NAN; }
+    int16_t cj = (int16_t)((v >> 4) & 0x0FFF);  // D15..D4: 12 bits met teken, 0,0625 C per stap
+    if (cj & 0x0800) cj -= 0x1000;
+    chipTempC = cj * 0.0625f;
     if (v & 0x00010000) {                       // D16: fout
       if (v & 0x1)      tcFaultText = "thermokoppel los";
       else if (v & 0x2) tcFaultText = "thermokoppel kortsluiting naar GND";
@@ -447,8 +451,8 @@ void loop() {
   if (now - lastStatus >= 500) {
     lastStatus = now;
     sendStatus();
-    Serial.printf("T=%.1f SP=%.0f heat=%d ready=%d pump=%d tank=%d %s\n",
-                  tempC, setpoint, heaterOn, ready, pumpOn, tankOk, fault.c_str());
+    Serial.printf("T=%.1f chip=%.1f SP=%.0f heat=%d ready=%d pump=%d tank=%d %s\n",
+                  tempC, chipTempC, setpoint, heaterOn, ready, pumpOn, tankOk, fault.c_str());
   }
   delay(5);
 }
